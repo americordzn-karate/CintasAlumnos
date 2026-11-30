@@ -31,6 +31,7 @@ summary{cursor:pointer;font-weight:bold;font-size:14px}
 <label>Nombre</label><input type="text" id="nombre">
 <div class="row">
   <div><label>Grado al que aspira</label><input type="text" id="grado"></div>
+  <div><label>Talla de cinta</label><input type="text" id="talla"></div>
   <div><label>Copias</label><input type="number" id="copies" value="1" min="1" max="50"></div>
 </div>
 
@@ -276,6 +277,8 @@ summary{cursor:pointer;font-weight:bold;font-size:14px}
 "use strict";
 const $ = id => document.getElementById(id);
 const FONT = "Arial, Helvetica, sans-serif";
+// Script de la base de datos de alumnos
+const TALLA_API = "https://script.google.com/macros/s/AKfycbwX5w8iiwkJVbGtpz-5f20U9jue2MC0vouE3blkHXo9CIMqg9bvCZrAYE8WKxH4gXGWzg/exec";
 const LOGO_URL = "https://raw.githubusercontent.com/americordzn-karate/examenes/68d1980ba0e7d8a1e899a9e35619b127e28ea8f2/escudo.png";
 
 /* ---------- Dibujo de la etiqueta ---------- */
@@ -332,6 +335,19 @@ function drawLabel() {
   }
   if (!fit) return;
 
+  // Talla en la esquina superior derecha: círculo negro del 70 % del tamaño del logo
+  const talla = $("talla").value.trim().toUpperCase();
+  if (talla) {
+    const D = Math.round(Math.round(H * 0.34) * 0.7), tx = W - 6 - D / 2, ty = 6 + D / 2;
+    ctx.fillStyle = "#000"; ctx.beginPath(); ctx.arc(tx, ty, D / 2, 0, 2 * Math.PI); ctx.fill();
+    let T = Math.round(D * 0.6);
+    ctx.font = `bold ${T}px ${FONT}`;
+    while (T > 8 && ctx.measureText(talla).width > D * 0.82) ctx.font = `bold ${--T}px ${FONT}`;
+    ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = "#fff";
+    ctx.fillText(talla, tx, ty + capH(ctx.font) / 2);
+    ctx.fillStyle = "#000";
+  }
+
   let y = Math.round((H - fit.total) / 2);
   ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = "#000";
   if (logoH) {
@@ -362,7 +378,7 @@ function status(s, cls = "") { $("status").textContent = s; $("status").classNam
 
 $("connect").onclick = async () => {
   try { $("connect").disabled = true; status("Buscando impresora..."); await printer.connect();
-        status("Conectado a " + printer.dev.name, "ok"); $("print").disabled = false; }
+        status("Conectado a " + printer.dev.name, "ok"); $("print").disabled = esperandoTalla; }
   catch (e) { status("Error de conexión: " + e.message, "err"); $("connect").disabled = false; }
 };
 $("print").onclick = async () => {
@@ -377,7 +393,7 @@ $("print").onclick = async () => {
 };
 
 /* ---------- Eventos y arranque ---------- */
-["nombre", "grado", "hmm"].forEach(id => $(id).addEventListener("input", drawLabel));
+["nombre", "grado", "talla", "hmm"].forEach(id => $(id).addEventListener("input", drawLabel));
 $("ox").addEventListener("input", () => { $("oxv").textContent = $("ox").value; store.set("ox", $("ox").value); });
 $("dens").addEventListener("change", () => store.set("dens", $("dens").value));
 $("clear").onclick = () => { $("log").textContent = ""; };
@@ -390,8 +406,32 @@ function cargarDatos() {
   $("nombre").value = q.get("nombre");
   $("grado").value = q.get("grado") || "";
   $("copies").value = 1;
+  $("talla").value = "";
   if (printer.connected) status("Lista para imprimir: " + q.get("nombre"), "ok");
   drawLabel();
+  cargarTalla(q.get("nombre"));
+}
+
+// Consulta Talla_Cinta; mientras llega, el botón de imprimir queda en espera
+let consulta = 0, esperandoTalla = false;
+async function cargarTalla(nombre) {
+  const turno = ++consulta;
+  esperandoTalla = true; $("print").disabled = true; status("Consultando talla...");
+  let talla = "", aviso = "";
+  try {
+    const ctl = new AbortController(), limite = setTimeout(() => ctl.abort(), 15000);
+    const r = await fetch(TALLA_API + "?" + new URLSearchParams({ accion: "tallaCinta", nombre }), { signal: ctl.signal });
+    const d = await r.json(); clearTimeout(limite);
+    if (d.success && d.talla) talla = d.talla;
+    else aviso = d.error || "Sin talla registrada";
+  } catch (e) { aviso = "No se pudo consultar la talla"; }
+  if (turno !== consulta) return;                        // ya se eligió otro alumno
+  esperandoTalla = false;
+  if (!$("talla").value) $("talla").value = talla;
+  drawLabel();
+  $("print").disabled = !printer.connected;
+  if (aviso) status(aviso + ". Puede escribir la talla a mano.", "err");
+  else status(printer.connected ? "Lista para imprimir: " + nombre : "Talla " + talla + " cargada. Conecte la impresora.", "ok");
 }
 window.addEventListener("hashchange", cargarDatos);
 $("ox").value = store.get("ox", "0"); $("oxv").textContent = $("ox").value; $("dens").value = store.get("dens", "6");
